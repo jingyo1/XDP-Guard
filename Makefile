@@ -1,20 +1,19 @@
-CC = gcc
-CLANG = clang
-CFLAGS = -O2 -g -Wall
-BPF_CFLAGS = -O2 -target bpf -g -Wall
+CLANG ?= clang
+GCC ?= gcc
+ARCH := $(shell uname -m | sed 's/x86_64/x86/' | sed 's/aarch64/arm64/')
 
-LIBBPF_LIBS = -lbpf -lelf -lz
+BPF_SRC = xdp_guard.bpf.c
+BPF_OBJ = xdp_guard.bpf.o
+USER_SRC = main.c
+USER_BIN = xdp_guard
 
-TARGET_BPF = xdp_guard.bpf.o
-TARGET_USER = xdp_guard_daemon
+all: $(BPF_OBJ) $(USER_BIN)
 
-all: $(TARGET_BPF) $(TARGET_USER)
+$(BPF_OBJ): $(BPF_SRC) xdp_guard.h
+	$(CLANG) -O2 -g -target bpf -D__TARGET_ARCH_$(ARCH) -I/usr/include/$(shell uname -m)-linux-gnu -c $(BPF_SRC) -o $(BPF_OBJ)
 
-$(TARGET_BPF): xdp_guard.bpf.c
-	$(CLANG) $(BPF_CFLAGS) -c $< -o $@
-
-$(TARGET_USER): main.c
-	$(CC) $(CFLAGS) $< -o $@ $(LIBBPF_LIBS)
+$(USER_BIN): $(USER_SRC) xdp_guard.h
+	$(GCC) $(USER_SRC) -o $(USER_BIN) -lbpf -lelf -lz
 
 clean:
-	rm -f $(TARGET_BPF) $(TARGET_USER)
+	rm -f $(BPF_OBJ) $(USER_BIN)
