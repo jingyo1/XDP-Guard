@@ -17,7 +17,7 @@
 #include <bpf/libbpf.h>
 #include <bpf/bpf.h>
 
-/* 기존 커널 BPF 맵과 동일한 구조체 유지 (커널 코드 수정 불필요) */
+
 #define DEV_CLASS_A 1
 #define DEV_CLASS_B 2
 #define COOLDOWN_NS (60ULL * 1000000000ULL)
@@ -43,7 +43,7 @@ struct drop_event {
     __u32 reason;
 };
 
-/* 1단계: DHCP Option 분석 결과 저장 테이블 */
+/*DHCP Option 분석 결과 테이블 */
 #define MAX_CANDIDATES 128
 struct iot_candidate {
     __u32 ip;
@@ -68,7 +68,7 @@ static __u64 get_monotonic_ns(void) {
     return (__u64)ts.tv_sec * 1000000000ULL + ts.tv_nsec;
 }
 
-// 1. 국내 3사 핵심 CIDR 대역 LPM_TRIE 등록
+// 1. 국내 IP파악을 위한 CIDR 대역 LPM_TRIE 등록
 static void load_kr_isp_prefixes(int trie_fd) {
     const char *kr_cidrs[] = {
         "175.223.0.0/16", "211.234.0.0/16", // SKT
@@ -113,7 +113,7 @@ static struct iot_candidate *find_iot_candidate(__u32 ip) {
     return NULL;
 }
 
-// 2-1. [1단계] DHCP Option(Option 55, 60) 기반 임베디드 IoT 여부 판별
+// 전처리- DHCP Option(Option 55, 60) 임베디드 IoT 여부 판별
 static void parse_dhcp_options(const __u8 *dhcp, ssize_t dhcp_len) {
     if (dhcp_len < 240) return;
     if (dhcp[236] != 99 || dhcp[237] != 130 || dhcp[238] != 83 || dhcp[239] != 99) return;
@@ -162,7 +162,7 @@ static void parse_dhcp_options(const __u8 *dhcp, ssize_t dhcp_len) {
            ip_buf, opt55_len, is_iot ? "Embedded IoT" : "General OS (Bypass)");
 }
 
-// 2-2. [2단계] IoT 후보 단말의 초기 프로토콜·포트 조합으로 Class A/B 등록
+// IoT 구분: IoT 후보 단말의 초기 프로토콜·포트 조합
 static void classify_by_protocol_port(__u32 src_ip, __u8 proto, __u16 dst_port) {
     struct iot_candidate *cand = find_iot_candidate(src_ip);
 
@@ -174,7 +174,7 @@ static void classify_by_protocol_port(__u32 src_ip, __u8 proto, __u16 dst_port) 
     struct device_profile prof = {0};
     bool matched = false;
 
-    // Class A: IP 카메라 등 영상 스트리밍 (TCP 554 RTSP, TCP 1935 RTMP)
+    // Class A: IP 카메라 등
     if (proto == IPPROTO_TCP && (dst_port == 554 || dst_port == 1935)) {
         prof.dev_type = DEV_CLASS_A;
         prof.allowed_proto = proto;
@@ -183,7 +183,7 @@ static void classify_by_protocol_port(__u32 src_ip, __u8 proto, __u16 dst_port) 
         prof.active_sessions = 1;
         matched = true;
     }
-    // Class B: 소형 센서 (UDP 8888, CoAP 5683, MQTT 1883)
+    // Class B: 소형 센서 => 포트(UDP 8888, CoAP 5683, MQTT 1883)
     else if ((proto == IPPROTO_UDP && (dst_port == 8888 || dst_port == 5683)) ||
              (proto == IPPROTO_TCP && dst_port == 1883)) {
         prof.dev_type = DEV_CLASS_B;
@@ -203,7 +203,7 @@ static void classify_by_protocol_port(__u32 src_ip, __u8 proto, __u16 dst_port) 
     }
 }
 
-// 유저 공간 모니터 소켓 패킷 처리 (DHCP 분석 + 초기 트래픽 프로토콜/포트 추출)
+// 일반 유저 패킷 처리
 static void process_monitor_packet(const __u8 *buf, ssize_t len) {
     if (len < (ssize_t)(sizeof(struct ethhdr) + sizeof(struct iphdr))) return;
 
@@ -234,7 +234,7 @@ static void process_monitor_packet(const __u8 *buf, ssize_t len) {
     }
 }
 
-// 3. RingBuffer 차단 이벤트 수신 콜백 (기존 코드 그대로 유지)
+// RingBuffer 를 통한 차단 이벤트 수신 콜백 
 static int handle_event(void *ctx, void *data, size_t data_sz) {
     const struct drop_event *e = data;
     __u64 now = get_monotonic_ns();
@@ -249,7 +249,7 @@ static int handle_event(void *ctx, void *data, size_t data_sz) {
     return 0;
 }
 
-// 4. Cool-down 만료 항목 자동 해제
+// 시간 지나면 차단 해소
 static void cleanup_expired_blacklist(void) {
     __u32 key, next_key;
     __u64 blocked_ts;
@@ -310,7 +310,6 @@ int main(int argc, char **argv) {
 
     load_kr_isp_prefixes(trie_fd);
 
-    // 유저 공간 프로파일링용 Non-blocking 소켓
     int mon_sock = socket(AF_PACKET, SOCK_RAW, htons(ETH_P_IP));
     if (mon_sock >= 0) {
         int flags = fcntl(mon_sock, F_GETFL, 0);
