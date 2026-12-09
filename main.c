@@ -16,7 +16,7 @@
 #include <linux/tcp.h>
 #include <bpf/libbpf.h>
 #include <bpf/bpf.h>
-
+#include "xdp_guard.h"
 
 #define DEV_CLASS_A 1
 #define DEV_CLASS_B 2
